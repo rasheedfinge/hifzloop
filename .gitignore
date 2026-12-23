@@ -1,0 +1,6 @@
+node_modules/
+dist/
+scripts/cache/
+output/
+.codex-last-message.md
+*.tsbuildinfo

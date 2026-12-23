@@ -1,0 +1,6 @@
+export const CACHE='hifz-audio-v1';
+export async function downloaded(url:string){return !!(await (await caches.open(CACHE)).match(url))}
+export async function removeAudio(url:string){await (await caches.open(CACHE)).delete(url)}
+export async function downloadAudio(url:string,onProgress:(n:number,total:number)=>void){const r=await fetch(url);if(!r.ok||!r.body)throw new Error(`Download failed (${r.status})`);const total=Number(r.headers.get('content-length'))||0;const reader=r.body.getReader();const parts:Uint8Array<ArrayBuffer>[]=[];let n=0;while(true){const {done,value}=await reader.read();if(done)break;parts.push(new Uint8Array(value));n+=value.length;onProgress(n,total)}const blob=new Blob(parts,{type:'audio/mpeg'});await (await caches.open(CACHE)).put(url,new Response(blob,{headers:{'Content-Type':'audio/mpeg','Content-Length':String(n)}}))}
+export async function cacheSize(){const c=await caches.open(CACHE);let n=0;for(const key of await c.keys()){const r=await c.match(key);if(r)n+=Number(r.headers.get('content-length'))||(await r.blob()).size}return n}
+export async function playableUrl(url:string){const hit=await (await caches.open(CACHE)).match(url);return hit?URL.createObjectURL(await hit.blob()):url}

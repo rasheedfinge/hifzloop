@@ -1,0 +1,1 @@
+{"root":["./src/main.tsx","./src/vite-env.d.ts","./src/engine/chunker.ts","./src/engine/dataLoader.ts","./src/engine/offlineCache.ts","./src/engine/sessionEngine.ts","./src/engine/srs.ts"],"version":"5.9.3"}
