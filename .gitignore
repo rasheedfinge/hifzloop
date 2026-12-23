@@ -4,3 +4,4 @@ scripts/cache/
 output/
 .codex-last-message.md
 *.tsbuildinfo
+mockups/
