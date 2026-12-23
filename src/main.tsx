@@ -15,6 +15,7 @@ import {
   BookOpen,
   Headphones,
   Search,
+  ChevronDown,
 } from "lucide-react";
 import {
   loadCatalog,
@@ -45,6 +46,13 @@ import {
   playableUrl,
 } from "./engine/offlineCache";
 import "./style.css";
+const sciencePillars = [
+  { title: 'Active recall', line: 'Silence is where the memory forms', body: 'Reciting along with the reciter feels fluent, because his voice is quietly prompting you. That fluency can vanish the moment the audio stops. The silence gaps ask you to pull the verse out of your own head, and that effort is what moves it into long-term memory.' },
+  { title: 'Gradual cue fading', line: 'The training wheels come off slowly', body: 'Going straight from listening to reciting alone is too big a jump. Each loop steps down gently — listen, recite along, echo after him, a short prompt then silence, then solo — so the help fades before you ever stall.' },
+  { title: 'Chunking & chaining', line: 'Short pieces, linked together', body: 'Looping a short chunk of 2–3 ayat binds them into one unit. The final “Link” stage starts from the chunk before, joining the end of one piece to the start of the next, so you don’t blank between verses in salah.' },
+  { title: 'Speaking out loud', line: 'Your own voice makes it stick', body: 'Saying the ayat out loud brings in your speech muscles and the sound of your own voice on top of listening. That leaves a much stronger memory trace than listening silently.' },
+  { title: 'Spaced repetition', line: 'Back just before it fades', body: 'When you tap Lock In & Advance, the chunk comes back right as it starts to slip — after 1 day, then 3, 7, 14 and 30. Each slightly effortful recall tells your brain this is worth keeping.' },
+];
 const initial: Snapshot = {
   stage: 0,
   repeat: 1,
@@ -381,6 +389,28 @@ function App() {
           <div className="controls"><button className="side-control" onClick={repeat} aria-label="Repeat chunk"><span><RotateCcw/></span>Repeat</button><div className="play-ring" style={{background: `conic-gradient(#F08A5D ${amount}%, #DCEAE8 0)`}}><button className="play" onClick={() => engine.current ? snap.playing ? engine.current.pause() : void engine.current.start() : startToday()} aria-label={snap.playing ? 'Pause' : 'Play'}>{snap.playing ? <Pause fill="currentColor"/> : <Play fill="currentColor"/>}</button></div><button className="side-control" onClick={() => engine.current?.skip()} aria-label="Skip stage"><span><SkipForward/></span>Skip stage</button></div>
           <button className="lock-button" onClick={markNext}><LockKeyhole size={20}/> Lock In &amp; Advance <ArrowRight size={20}/></button>{todayButton}
         </div>
+         <section className="science" id="why-hifzloop-works" aria-labelledby="science-title">
+          <div className="science-kicker"><span className="science-dot"/>The science behind HifzLoop</div>
+          <h2 id="science-title">Why listening alone isn't enough</h2>
+          <p className="science-hook">Your ears built the map — silence gaps train your brain to walk it alone.</p>
+          <div className="science-fade card">
+            <div className="fade-head"><span>How each loop fades the help</span><span className="fade-legend"><i className="lg-reciter"/>Reciter <i className="lg-you"/>You</span></div>
+            <ol className="fade-strip">
+              {[['Listen', 'He recites', 100, 0], ['Recite Along', 'You join in', 70, 45], ['Echo', 'He, then you', 45, 70], ['Prompted', 'Cue, then silence', 20, 90], ['Solo', 'You, from memory', 0, 100]].map(([name, hint, rec, you], i) => <li key={String(name)} className={i === 4 ? 'solo' : ''}>
+                <div className="fade-bars" aria-hidden="true"><span className="bar-reciter" style={{height: `${Math.max(Number(rec), 6)}%`, opacity: Number(rec) ? 1 : .25}}/><span className="bar-you" style={{height: `${Math.max(Number(you), 6)}%`, opacity: Number(you) ? 1 : .25}}/></div>
+                <b>{i + 1}. {name}</b><small>{hint}</small>
+              </li>)}
+            </ol>
+            <div className="fade-foot"><span>← Reciter leads</span><span>Your recall takes over →</span></div>
+          </div>
+          <div className="science-list">
+            {sciencePillars.map((p, i) => <details className="science-item card" key={p.title} open={i === 0}>
+              <summary><span className="science-num">{i + 1}</span><span className="science-text"><b>{p.title}</b><small>{p.line}</small></span><ChevronDown className="science-chev" size={18}/></summary>
+              <p>{p.body}</p>
+            </details>)}
+          </div>
+          <div className="science-close"><span className="science-close-mark" aria-hidden="true">”</span><p>Your ears already built the map from years of listening. The loop stages and silence gaps train your brain to walk it on its own.</p></div>
+        </section>
       </>}
       {tab === 'Tracker' && <>{hero('Library', 'Your hifz journey', <div className="hero-stats"><div><b>{playlist.length}</b><span>Surahs</span></div><div><b>{(pages.size / 604 * 100).toFixed(1)}<small>%</small></b><span>of Quran pages</span></div><div><b>{(verses / 6236 * 100).toFixed(1)}<small>%</small></b><span>of verses</span></div></div>)}<div className="body-content"><h2 className="section-title">Continue memorising</h2><div className="continue-card card"><div className="number featured">{id}</div><div className="continue-name"><b>{surah?.englishName || 'Loading…'}</b><span className="tag">{stageName(id)}</span></div><span className="continue-subtitle">{selected ? <>Ayahs {range(selected)} · <span>Chunk {current + 1} of {chunks.length}</span></> : 'Loading chunks…'}</span><span className="surah-arabic" dir="rtl" lang="ar">{surah?.arabicName}</span><button className="round-play" onClick={() => practice(id)} aria-label="Open current surah in Player"><Play size={18} fill="currentColor"/></button></div>
       <section className="coverage card"><div className="section-label">WHOLE QURAN PROGRESS</div><h2>Small steps, lasting progress.</h2><div className="mastery-stats"><div><strong>{mastery.mastered} <small>/ {mastery.total}</small></strong><span>chunks mastered</span></div><div><strong>{mastery.verses}</strong><span>verses · {(mastery.verses / 6236 * 100).toFixed(1)}%</span></div><div><strong>{mastery.pages}</strong><span>pages · {(mastery.pages / 604 * 100).toFixed(1)}%</span></div></div><div className="coverage-bottom">Your playlist covers {playlist.length} surahs · {pages.size}/604 pages ({(pages.size / 604 * 100).toFixed(1)}%) · {verses}/6,236 verses ({(verses / 6236 * 100).toFixed(1)}%) · {mastery.total ? Math.round(mastery.mastered / mastery.total * 100) : 0}% chunks mastered</div></section>
