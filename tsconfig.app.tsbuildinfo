@@ -1,1 +1,1 @@
-{"root":["./src/main.tsx","./src/vite-env.d.ts","./src/engine/chunker.ts","./src/engine/dataLoader.ts","./src/engine/offlineCache.ts","./src/engine/sessionEngine.ts","./src/engine/srs.ts"],"version":"5.9.3"}
+{"root":["./src/main.tsx","./src/vite-env.d.ts","./src/components/Overlays.tsx","./src/engine/chunker.ts","./src/engine/dataLoader.ts","./src/engine/offlineCache.ts","./src/engine/sessionEngine.ts","./src/engine/srs.ts","./src/services/cloudSync.ts"],"version":"5.9.3"}
