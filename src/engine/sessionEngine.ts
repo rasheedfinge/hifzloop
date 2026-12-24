@@ -50,6 +50,9 @@ export class SessionEngine {
   title: string;
   artist: string;
   chunkCount: number;
+  /** True after the user taps a stage pill: lets an explicitly chosen stage run even if the preset gives it 0 reps. */
+  explicitStage = false;
+  started = false;
 
   constructor(o: {
     url: string;
@@ -94,7 +97,7 @@ export class SessionEngine {
     return {
       stage: this.stage,
       repeat: this.repeat + 1,
-      total: counts[this.preset][this.stage],
+      total: this.stageReps(),
       label:
         this.mode === 'silence'
           ? 'YOUR TURN — RECITE'
@@ -151,6 +154,7 @@ export class SessionEngine {
     }
     await this.context.resume();
     this.playing = true;
+    this.started = true;
     if (this.remaining > 0 && this.mode === 'silence') {
       this.deadline = Date.now() + this.remaining * 1000;
       this.tick();
@@ -174,6 +178,7 @@ export class SessionEngine {
   }
 
   restart() {
+    this.explicitStage = false;
     this.pause();
     this.stage = 0;
     this.repeat = 0;
@@ -182,7 +187,62 @@ export class SessionEngine {
     void this.start();
   }
 
+  /**
+   * Jump to a stage (0 = Listen … 4 = Link), restarting it at Rep 1.
+   * Keeps playing if the session is playing; otherwise stays paused at the start of that stage.
+   */
+  jumpToStage(index: number) {
+    const target = Math.max(0, Math.min(4, Math.floor(index)));
+    const wasPlaying = this.playing && this.started;
+    this.audio.pause();
+    this.stopTimers();
+    this.stage = target;
+    this.repeat = 0;
+    this.unit = 0;
+    this.remaining = 0;
+    this.explicitStage = true;
+    if (wasPlaying) {
+      this.cue();
+      this.run();
+      return;
+    }
+    this.playing = false;
+    this.started = true;
+    // Arm the chosen stage at its beginning without starting playback.
+    const ts = this.timings.filter(
+      (t) => t.ayah >= this.chunk.startAyah && t.ayah <= this.chunk.endAyah,
+    );
+    if (target === 3) {
+      this.mode = 'silence';
+      this.duration = (this.chunk.durationMs / 1000) * this.multiplier;
+      this.remaining = this.duration;
+    } else {
+      let start = this.chunk.startMs;
+      let end = this.chunk.endMs;
+      if (target === 2 && ts[0]) {
+        const nextStart = ts[1]?.start_ms;
+        start = ts[0].start_ms;
+        end =
+          nextStart !== undefined
+            ? Math.min(ts[0].end_ms, Math.max(start + 250, nextStart - BOUNDARY_GUARD_MS))
+            : Math.min(ts[0].end_ms, this.chunk.endMs);
+      }
+      if (target === 4 && this.previous) start = this.previous.startMs;
+      this.mode = 'audio';
+      this.duration = Math.max(0.25, (end - start) / 1000 / this.speed);
+      this.remaining = this.duration;
+      this.endSeconds = end / 1000;
+      try {
+        this.audio.currentTime = start / 1000;
+      } catch {
+        /* metadata not loaded yet; run() will seek */
+      }
+    }
+    this.emit();
+  }
+
   skip() {
+    this.explicitStage = false;
     this.audio.pause();
     this.stopTimers();
     this.stage++;
@@ -199,8 +259,14 @@ export class SessionEngine {
     else this.emit();
   }
 
+  stageReps(stage = this.stage) {
+    const n = counts[this.preset][stage] || 0;
+    return n === 0 && this.explicitStage && stage === this.stage ? 1 : n;
+  }
+
   run() {
-    while (this.stage < 5 && counts[this.preset][this.stage] === 0) this.stage++;
+    this.started = true;
+    while (this.stage < 5 && counts[this.preset][this.stage] === 0 && !this.explicitStage) this.stage++;
     if (this.stage >= 5) {
       this.playing = false;
       this.onComplete();
@@ -316,9 +382,10 @@ export class SessionEngine {
       this.unit = 0;
     }
     this.repeat++;
-    if (this.repeat >= counts[this.preset][this.stage]) {
+    if (this.repeat >= Math.max(1, this.stageReps())) {
       this.stage++;
       this.repeat = 0;
+      this.explicitStage = false;
       this.cue();
     }
     this.remaining = 0;

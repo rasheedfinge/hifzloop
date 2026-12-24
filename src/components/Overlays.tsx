@@ -3,15 +3,16 @@ import {
   X,
   ArrowRight,
   ArrowLeft,
-  Check,
+
   ShieldCheck,
-  Headphones,
+
   Sparkles,
   BookOpen,
   Link2,
 } from "lucide-react";
 import { CHUNK_SIZE_OPTIONS, type ChunkSize } from "../engine/chunker";
 import type { Reciter } from "../engine/dataLoader";
+import { ReciterList } from "./ReciterPicker";
 
 interface OnboardingProps {
   open: boolean;
@@ -122,20 +123,7 @@ export function OnboardingModal({
           {step === 1 && (
             <div className="onb-form">
               <div className="onb-label">Reciter</div>
-              <div className="onb-choice-grid">
-                {reciters.map((r) => (
-                  <button
-                    key={r.id}
-                    type="button"
-                    className={`onb-choice ${reciterId === r.id ? "selected" : ""}`}
-                    onClick={() => onChangeReciter(r.id)}
-                  >
-                    <Headphones size={16} />
-                    <span>{r.name}</span>
-                    {reciterId === r.id && <Check size={15} className="onb-check" />}
-                  </button>
-                ))}
-              </div>
+              <ReciterList reciters={reciters} reciterId={reciterId} onSelect={onChangeReciter} compact />
 
               <div className="onb-label">Preferred chunk size</div>
               <div className="onb-chunk-grid">
@@ -254,12 +242,10 @@ export function PrivacyModal({ open, onClose }: PrivacyProps) {
             <h3>Audio &amp; Quran Text Attribution</h3>
             <p>
               Quran audio recitations and ayah-level timing alignments are provided via the{" "}
-              <strong>MP3Quran.net API</strong>. Featured reciters:
+              <strong>MP3Quran.net API</strong>, from <strong>MP3Quran.net reciters (Islam Sobhi,
+              Ahmad Al-Nufais, and all featured reciters)</strong>. Islam Sobhi is the default reciter;
+              you can switch to any other timed reciter in Settings.
             </p>
-            <ul>
-              <li><strong>Islam Sobhi</strong> — Murattal recitation</li>
-              <li><strong>Ahmad Al-Nufais</strong> — Murattal recitation</li>
-            </ul>
             <p>
               Uthmani Arabic script and Sahih International English translation are sourced via{" "}
               <strong>AlQuran.cloud</strong>.

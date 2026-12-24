@@ -26,9 +26,14 @@ import {
   loadCatalog,
   loadSurah,
   audioUrl,
+  reciterHasSurah,
+  reciterLabel,
+  cacheSurahForOffline,
+  removeCachedTiming,
   type Catalog,
   type SurahData,
 } from "./engine/dataLoader";
+import { splitWords, wordBoundaries, wordIndexAt } from "./engine/words";
 import {
   chunkSurah,
   findClosestChunkIndex,
@@ -58,6 +63,7 @@ import {
 } from "./engine/offlineCache";
 import { getCloudSyncStatus } from "./services/cloudSync";
 import { OnboardingModal, PrivacyModal } from "./components/Overlays";
+import { ReciterList, ReciterSheet } from "./components/ReciterPicker";
 import "./style.css";
 
 const sciencePillars = [
@@ -125,14 +131,20 @@ function App() {
     [showOnboarding, setShowOnboarding] = useState(
       () => !localStorage.getItem("hifz-onboarded"),
     ),
-    [showPrivacy, setShowPrivacy] = useState(false);
+    [showPrivacy, setShowPrivacy] = useState(false),
+    [showReciterSheet, setShowReciterSheet] = useState(false),
+    [wordHighlight, setWordHighlight] = useState(
+      () => localStorage.getItem("hifz-word-highlight") !== "0",
+    ),
+    [highlight, setHighlight] = useState<{ ayah: number; word: number } | null>(null);
 
   const engine = useRef<SessionEngine | null>(null),
     progressRef = useRef(progress),
     queueRef = useRef(queue),
     currentRef = useRef(current),
     chunksRef = useRef<Chunk[]>([]),
-    anchorAyahRef = useRef<number | null>(null);
+    anchorAyahRef = useRef<number | null>(null),
+    highlightKeyRef = useRef("");
 
   progressRef.current = progress;
   queueRef.current = queue;
@@ -187,7 +199,11 @@ function App() {
 
   useEffect(() => {
     loadCatalog()
-      .then(setCatalog)
+      .then((c) => {
+        setCatalog(c);
+        if (!c.reciters.some((r) => r.id === (localStorage.getItem("hifz-reciter") || "253")))
+          setReciterId("253");
+      })
       .catch((e) => setError(String(e)));
     if ("serviceWorker" in navigator)
       navigator.serviceWorker
@@ -197,13 +213,23 @@ function App() {
 
   useEffect(() => {
     if (!catalog) return;
-    Promise.all(
-      catalog.playlistSurahIds.map((i) => loadSurah(i, reciterId, true)),
-    )
-      .then((ds) =>
-        setAllData(Object.fromEntries(ds.map((d) => [d.surahId, d]))),
-      )
-      .catch(console.error);
+    let cancelled = false;
+    const current = catalog.reciters.find((r) => r.id === reciterId);
+    Promise.allSettled(
+      catalog.playlistSurahIds
+        .filter((i) => {
+          const su = catalog.suwar.find((x) => x.id === i);
+          return !su || reciterHasSurah(current, su);
+        })
+        .map((i) => loadSurah(i, reciterId, true)),
+    ).then((results) => {
+      if (cancelled) return;
+      const ok = results.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
+      setAllData(Object.fromEntries(ok.map((d) => [d.surahId, d])));
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [catalog, reciterId]);
 
   useEffect(() => {
@@ -215,18 +241,25 @@ function App() {
     setCurrent(0);
     setQueue([]);
     setError("");
-    if (reciter && !surah.reciters[reciter.key]) {
+    if (reciter && !reciterHasSurah(reciter, surah)) {
       setError(
-        "This reciter does not have a recording for this surah. Choose another reciter.",
+        reciterLabel(reciter) + " doesn't have ayah timings for " + surah.englishName + ". Choose another surah or tap the reciter name to switch.",
       );
       return;
     }
+    let cancelled = false;
     loadSurah(id, reciterId, surah.inPlaylist)
       .then((d) => {
+        if (cancelled) return;
         setData(d);
         setAllData((old) => ({ ...old, [id]: d }));
       })
-      .catch((e) => setError(e.message));
+      .catch((e) => {
+        if (!cancelled) setError(e.message);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [id, reciterId, surah, reciter]);
 
   useEffect(() => {
@@ -241,7 +274,46 @@ function App() {
     localStorage.setItem("hifz-bridge-next", String(bridgeNext));
     localStorage.setItem("hifz-mult", String(mult));
     localStorage.setItem("hifz-speed", String(speed));
-  }, [id, reciterId, preset, chunkSize, bridgeNext, mult, speed]);
+    localStorage.setItem("hifz-word-highlight", wordHighlight ? "1" : "0");
+  }, [id, reciterId, preset, chunkSize, bridgeNext, mult, speed, wordHighlight]);
+
+  // Live ayah + word highlighting: follow the reciter's own audio clock every animation frame.
+  // Hidden during silent recall gaps (and Shadow's "your turn" silences) so nothing gives the words away.
+  useEffect(() => {
+    let raf = 0;
+    const tick = () => {
+      const e = engine.current;
+      let next: { ayah: number; word: number } | null = null;
+      if (e && e.playing && e.mode === "audio" && data && data.surahId === id) {
+        const ts = data.timings[reciterId] || [];
+        const ms = e.audio.currentTime * 1000;
+        let idx = -1;
+        for (let i = 0; i < ts.length; i++) {
+          if (ts[i].start_ms <= ms) idx = i;
+          else break;
+        }
+        if (idx >= 0) {
+          const t = ts[idx];
+          const ayah = data.ayahs.find((a) => a.number === t.ayah);
+          let word = -1;
+          if (wordHighlight && ayah && ms <= t.end_ms + 400) {
+            const bounds = wordBoundaries(splitWords(ayah.arabic));
+            const f = (ms - t.start_ms) / Math.max(1, t.end_ms - t.start_ms);
+            word = wordIndexAt(bounds, f);
+          }
+          next = { ayah: t.ayah, word: ms > t.end_ms + 400 ? -1 : word };
+        }
+      }
+      const key = next ? next.ayah + ":" + next.word : "";
+      if (key !== highlightKeyRef.current) {
+        highlightKeyRef.current = key;
+        setHighlight(next);
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [data, id, reciterId, wordHighlight]);
 
   async function refreshOffline() {
     if (!catalog || !reciter) return;
@@ -337,6 +409,43 @@ function App() {
     }
   }
 
+  async function jumpToStage(stageIndex: number) {
+    if (!chunks.length) return;
+    const e = engine.current;
+    if (e) {
+      e.jumpToStage(stageIndex);
+      return;
+    }
+    // No session yet (or it finished): prepare the chosen chunk paused at that stage.
+    if (!data || !reciter || !surah) return;
+    const index = Math.min(currentRef.current, chunks.length - 1);
+    const c = chunks[index];
+    if (!c) return;
+    try {
+      const url = await playableUrl(audioUrl(reciter, id));
+      const ne = new SessionEngine({
+        url,
+        chunk: c,
+        previous: chunks[index - 1] || null,
+        timings: data.timings[reciterId],
+        preset,
+        multiplier: mult,
+        speed,
+        title: surah.englishName,
+        artist: reciter.name,
+        chunkCount: chunks.length,
+        onUpdate: setSnap,
+        onComplete: markNext,
+        onNext: markNext,
+        onRepeat: repeat,
+      });
+      engine.current = ne;
+      ne.jumpToStage(stageIndex);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
   function startToday() {
     if (!chunks.length) return;
     let seconds = 0;
@@ -369,6 +478,9 @@ function App() {
     setBusy(String(i));
     setError("");
     try {
+      const su = catalog?.suwar.find((x) => x.id === i);
+      if (su && !reciterHasSurah(reciter, su)) throw new Error(reciterLabel(reciter) + " doesn't have " + su.englishName + ".");
+      await cacheSurahForOffline(i, reciterId, su ? su.inPlaylist : false);
       await downloadAudio(audioUrl(reciter, i), (n, t) =>
         setDownloadProgress(
           t
@@ -586,15 +698,25 @@ function App() {
                 <div className="player-arabic" dir="rtl" lang="ar">{surah?.arabicName}</div>
               </div>
               <div className="player-options">
-                <div className="reciter">
+                <button
+                  type="button"
+                  className="reciter reciter-button"
+                  onClick={() => setShowReciterSheet(true)}
+                  aria-label={"Reciter: " + reciterLabel(reciter) + ". Tap to change reciter"}
+                  aria-haspopup="dialog"
+                >
                   <Headphones size={16} />
-                  {reciter?.name || "Reciter"} <span>· &nbsp;{speed}× speed</span>
-                </div>
+                  <span className="reciter-button-name">{reciterLabel(reciter)}</span>
+                  <span>· &nbsp;{speed}× speed</span>
+                  <ChevronDown size={14} className="reciter-button-chev" />
+                </button>
                 <label className="choose-surah">
                   <span className="sr-only">Change surah</span>
                   <select aria-label="Choose surah" value={id} onChange={(e) => setId(Number(e.target.value))}>
                     {catalog?.suwar.map((s) => (
-                      <option key={s.id} value={s.id}>{s.id}. {s.englishName}</option>
+                      <option key={s.id} value={s.id} disabled={!reciterHasSurah(reciter, s)}>
+                        {s.id}. {s.englishName}{reciterHasSurah(reciter, s) ? "" : " · not timed"}
+                      </option>
                     ))}
                   </select>
                 </label>
@@ -607,9 +729,20 @@ function App() {
                   <i /> <strong>Stage {Math.min(snap.stage + 1, phases.length)} · {phases[snap.stage] || "Complete"}</strong>
                   <span className="pill">Rep {snap.repeat}/{snap.total}</span>
                 </div>
-                <div className="phase-row">
+                <div className="phase-row" role="group" aria-label="Loop stages. Tap a stage to go back or jump ahead.">
                   {phases.map((p, i) => (
-                    <span key={p} className={`phase ${i === snap.stage ? "active" : i < snap.stage ? "done" : ""}`}>{p}</span>
+                    <button
+                      type="button"
+                      key={p}
+                      className={`phase ${i === snap.stage ? "active" : i < snap.stage ? "done" : ""}`}
+                      aria-pressed={i === snap.stage}
+                      aria-label={`Stage ${i + 1}: ${p}. Jump to this stage from Rep 1`}
+                      title={`Jump to ${p} (Rep 1)`}
+                      disabled={!chunks.length}
+                      onClick={() => void jumpToStage(i)}
+                    >
+                      {p}
+                    </button>
                   ))}
                 </div>
                 <div className="stage-detail">
@@ -661,14 +794,41 @@ function App() {
                 </div>
                 <div className="arabic" dir="rtl" lang="ar">
                   {selected
-                    ? selected.ayahs.map((a) => (
-                        <React.Fragment key={a.number}>
-                          {a.arabic}{" "}
+                    ? selected.ayahs.map((a) => {
+                        const active = highlight?.ayah === a.number;
+                        const words = splitWords(a.arabic);
+                        const activeWord = active && wordHighlight ? highlight!.word : -1;
+                        return (
+                        <span
+                          key={a.number}
+                          className={"ayah-block" + (active ? " ayah-active" : "")}
+                          data-ayah={a.number}
+                          aria-current={active ? "true" : undefined}
+                        >
+                          {words.map((w, wi) => (
+                            <React.Fragment key={wi}>
+                              <span
+                                className={
+                                  "ayah-word" +
+                                  (activeWord < 0
+                                    ? ""
+                                    : wi < activeWord
+                                      ? " word-done"
+                                      : wi === activeWord
+                                        ? " word-active"
+                                        : " word-next")
+                                }
+                              >
+                                {w}
+                              </span>{" "}
+                            </React.Fragment>
+                          ))}
                           <span className="ayah-marker">
                             {String(a.number).replace(/\d/g, (d) => "٠١٢٣٤٥٦٧٨٩"[Number(d)])}
                           </span>{" "}
-                        </React.Fragment>
-                      ))
+                        </span>
+                        );
+                      })
                     : "بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ"}
                 </div>
                 {english && (
@@ -829,7 +989,7 @@ function App() {
                         <div className="number">{s.id}</div>
                         <div className="surah-name">
                           <b>{s.englishName}</b>
-                          <span>{s.numberOfAyahs} verses · {s.pages} pages {offline[s.id] ? "· Offline" : ""}</span>
+                          <span>{s.numberOfAyahs} verses · {s.pages} pages {offline[s.id] ? "· Offline" : ""}{reciterHasSurah(reciter, s) ? "" : " · Not timed for this reciter"}</span>
                         </div>
                         <div className="surah-arabic" dir="rtl" lang="ar">{s.arabicName}</div>
                       </div>
@@ -903,14 +1063,23 @@ function App() {
             <div className="body-content">
               <section className="settings card">
                 <h2>Playback &amp; Chunks</h2>
-                <label>
-                  Reciter
-                  <select value={reciterId} onChange={(e) => setReciterId(e.target.value)}>
-                    {catalog?.reciters.map((r) => (
-                      <option value={r.id} key={r.id}>{r.name}</option>
-                    ))}
-                  </select>
-                </label>
+                <div className="settings-reciter">
+                  <div className="settings-reciter-head">
+                    <span>Reciter</span>
+                    <span className="settings-reciter-current" data-testid="settings-reciter-current">
+                      {reciterLabel(reciter)}
+                    </span>
+                  </div>
+                  <ReciterList
+                    reciters={catalog?.reciters || []}
+                    reciterId={reciterId}
+                    onSelect={setReciterId}
+                  />
+                  <small>
+                    Every reciter here has ayah-level timings from MP3Quran.net. Timings for newly
+                    chosen reciters load on demand and stay saved for offline use.
+                  </small>
+                </div>
                 <label>
                   Chunk size
                   <select
@@ -943,6 +1112,17 @@ function App() {
                     <option value="deep">Deep Hifz</option>
                   </select>
                   <small>Changes apply when starting the next chunk.</small>
+                </label>
+                <label className="settings-toggle">
+                  <input
+                    type="checkbox"
+                    checked={wordHighlight}
+                    onChange={(e) => setWordHighlight(e.target.checked)}
+                  />
+                  <span>
+                    <b>Word highlight</b>
+                    <small>Light up each word as the reciter reads it. Highlighting hides during silent recall gaps.</small>
+                  </span>
                 </label>
                 <label>
                   Pause multiplier
@@ -1053,12 +1233,12 @@ function App() {
               <section className="coverage card">
                 <div className="section-label">OFFLINE LIBRARY</div>
                 <h2>{(size / 1048576).toFixed(1)} MB saved</h2>
-                <p>Downloads are saved on this device for {reciter?.name}.</p>
+                <p>Downloads are saved on this device for {reciterLabel(reciter)}, including ayah timings.</p>
                 <button
                   className="primary"
                   disabled={!!busy}
                   onClick={async () => {
-                    for (const s of playlist.filter((s) => !offline[s.id]).slice(0, 3))
+                    for (const s of playlist.filter((s) => !offline[s.id] && reciterHasSurah(reciter, s)).slice(0, 3))
                       await downloadOne(s.id);
                   }}
                 >
@@ -1074,7 +1254,7 @@ function App() {
                   <div className="number">{s.id}</div>
                   <div className="surah-name">
                     <b>{s.englishName}</b>
-                    <span>{s.numberOfAyahs} VERSES {offline[s.id] ? "· DOWNLOADED ✓" : ""}</span>
+                    <span>{s.numberOfAyahs} VERSES {offline[s.id] ? "· DOWNLOADED ✓" : ""}{reciterHasSurah(reciter, s) ? "" : " · NOT TIMED FOR THIS RECITER"}</span>
                   </div>
                   {offline[s.id] ? (
                     <button
@@ -1082,6 +1262,8 @@ function App() {
                       onClick={async () => {
                         if (reciter) {
                           await removeAudio(audioUrl(reciter, s.id));
+                          if (!s.inPlaylist || !["253", "259"].includes(reciterId))
+                            await removeCachedTiming(s.id, reciterId);
                           await refreshOffline();
                         }
                       }}
@@ -1091,7 +1273,7 @@ function App() {
                   ) : (
                     <button
                       className="outline"
-                      disabled={!!busy}
+                      disabled={!!busy || !reciterHasSurah(reciter, s)}
                       onClick={() => void downloadOne(s.id)}
                     >
                       {busy === String(s.id) ? downloadProgress || "Starting…" : "Download"}
@@ -1129,6 +1311,13 @@ function App() {
         onChangeBridgeNext={updateBridgeNext}
         onComplete={finishOnboarding}
         onSkip={skipOnboarding}
+      />
+      <ReciterSheet
+        open={showReciterSheet}
+        onClose={() => setShowReciterSheet(false)}
+        reciters={catalog?.reciters || []}
+        reciterId={reciterId}
+        onSelect={setReciterId}
       />
       <PrivacyModal open={showPrivacy} onClose={() => setShowPrivacy(false)} />
     </div>
