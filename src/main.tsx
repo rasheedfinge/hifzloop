@@ -21,6 +21,10 @@ import {
   ShieldCheck,
   Sparkles,
   Link2,
+  Mic,
+  MicOff,
+  CornerUpLeft,
+  CheckCircle2,
 } from "lucide-react";
 import {
   loadCatalog,
@@ -34,6 +38,14 @@ import {
   type SurahData,
 } from "./engine/dataLoader";
 import { splitWords, wordBoundaries, wordIndexAt } from "./engine/words";
+import {
+  AiRecitationListener,
+  INITIAL_AI_STATE,
+  buildExpectedWords,
+  isSpeechRecognitionSupported,
+  playWhisperSnippet,
+  type AiListenState,
+} from "./engine/aiListener";
 import {
   chunkSurah,
   findClosestChunkIndex,
@@ -82,6 +94,8 @@ const initial: Snapshot = {
   remaining: 0,
   duration: 0,
   playing: false,
+  mode: "audio",
+  linkPrevious: false,
 };
 
 function readChunkSize(): ChunkSize {
@@ -136,9 +150,21 @@ function App() {
     [wordHighlight, setWordHighlight] = useState(
       () => localStorage.getItem("hifz-word-highlight") !== "0",
     ),
-    [highlight, setHighlight] = useState<{ ayah: number; word: number } | null>(null);
+    [highlight, setHighlight] = useState<{ ayah: number; word: number } | null>(null),
+    [linkPrev, setLinkPrev] = useState(false),
+    [aiListen, setAiListen] = useState(
+      () => localStorage.getItem("hifz-ai-listen") === "1",
+    ),
+    [aiNudge, setAiNudge] = useState(
+      () => localStorage.getItem("hifz-ai-nudge") !== "0",
+    ),
+    [aiAutoAdvance, setAiAutoAdvance] = useState(
+      () => localStorage.getItem("hifz-ai-autoadvance") !== "0",
+    ),
+    [aiState, setAiState] = useState<AiListenState>(INITIAL_AI_STATE);
 
   const engine = useRef<SessionEngine | null>(null),
+    aiListenerRef = useRef<AiRecitationListener | null>(null),
     progressRef = useRef(progress),
     queueRef = useRef(queue),
     currentRef = useRef(current),
@@ -163,6 +189,7 @@ function App() {
   chunksRef.current = chunks;
 
   const cloudStatus = useMemo(() => getCloudSyncStatus(), []);
+  const aiSpeechSupported = useMemo(() => isSpeechRecognitionSupported(), []);
 
   function updateChunkSize(nextSize: ChunkSize) {
     if (nextSize === chunkSize) return;
@@ -170,6 +197,7 @@ function App() {
     anchorAyahRef.current = active ? active.startAyah : 1;
     engine.current?.destroy();
     engine.current = null;
+    setLinkPrev(false);
     setSnap(initial);
     setQueue([]);
     setChunkSize(nextSize);
@@ -181,6 +209,7 @@ function App() {
     anchorAyahRef.current = active ? active.startAyah : 1;
     engine.current?.destroy();
     engine.current = null;
+    setLinkPrev(false);
     setSnap(initial);
     setQueue([]);
     setBridgeNext(nextVal);
@@ -236,6 +265,7 @@ function App() {
     if (!surah) return;
     engine.current?.destroy();
     engine.current = null;
+    setLinkPrev(false);
     setSnap(initial);
     setData(null);
     setCurrent(0);
@@ -275,7 +305,10 @@ function App() {
     localStorage.setItem("hifz-mult", String(mult));
     localStorage.setItem("hifz-speed", String(speed));
     localStorage.setItem("hifz-word-highlight", wordHighlight ? "1" : "0");
-  }, [id, reciterId, preset, chunkSize, bridgeNext, mult, speed, wordHighlight]);
+    localStorage.setItem("hifz-ai-listen", aiListen ? "1" : "0");
+    localStorage.setItem("hifz-ai-nudge", aiNudge ? "1" : "0");
+    localStorage.setItem("hifz-ai-autoadvance", aiAutoAdvance ? "1" : "0");
+  }, [id, reciterId, preset, chunkSize, bridgeNext, mult, speed, wordHighlight, aiListen, aiNudge, aiAutoAdvance]);
 
   // Live ayah + word highlighting: follow the reciter's own audio clock every animation frame.
   // Hidden during silent recall gaps (and Shadow's "your turn" silences) so nothing gives the words away.
@@ -337,6 +370,7 @@ function App() {
   function markNext() {
     const c = chunksRef.current[currentRef.current];
     if (!c) return;
+    setLinkPrev(false);
     setProgress((p) => ({
       ...p,
       chunks: { ...p.chunks, [c.id]: promote(p.chunks[c.id]) },
@@ -382,6 +416,7 @@ function App() {
 
   async function startChunk(index: number, chosen: Preset) {
     if (!data || !reciter || !surah || !chunks[index]) return;
+    setLinkPrev(false);
     engine.current?.destroy();
     const c = chunks[index];
     try {
@@ -553,6 +588,159 @@ function App() {
   }, [allData, progress, reciterId, chunkSize, bridgeNext]);
 
   const selected = chunks[current];
+  const prevAyah = useMemo(
+    () =>
+      selected && selected.startAyah > 1 && data
+        ? data.ayahs.find((a) => a.number === selected.startAyah - 1) || null
+        : null,
+    [selected, data],
+  );
+  const prevAyahTiming = useMemo(
+    () =>
+      prevAyah && data
+        ? (data.timings[reciterId] || []).find((t) => t.ayah === prevAyah.number) || null
+        : null,
+    [prevAyah, data, reciterId],
+  );
+  const canLinkPrev = Boolean(prevAyah && prevAyahTiming);
+  const aiMatchedSet = useMemo(() => new Set(aiState.matchedKeys), [aiState.matchedKeys]);
+
+  async function toggleLinkPrev() {
+    if (!canLinkPrev || !prevAyahTiming || !selected) return;
+    if (linkPrev) {
+      setLinkPrev(false);
+      await engine.current?.setLinkPrevious(null);
+      return;
+    }
+    setLinkPrev(true);
+    if (engine.current) {
+      await engine.current.setLinkPrevious(prevAyahTiming.start_ms);
+      return;
+    }
+    if (!data || !reciter || !surah) return;
+    try {
+      const url = await playableUrl(audioUrl(reciter, id));
+      const ne = new SessionEngine({
+        url,
+        chunk: selected,
+        previous: chunks[current - 1] || null,
+        timings: data.timings[reciterId],
+        preset,
+        multiplier: mult,
+        speed,
+        title: surah.englishName,
+        artist: reciter.name,
+        chunkCount: chunks.length,
+        onUpdate: setSnap,
+        onComplete: markNext,
+        onNext: markNext,
+        onRepeat: repeat,
+      });
+      engine.current = ne;
+      await ne.setLinkPrevious(prevAyahTiming.start_ms);
+    } catch (err) {
+      setLinkPrev(false);
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  function toggleAiListen(next?: boolean) {
+    const val = next ?? !aiListen;
+    setAiListen(val);
+    if (!val) {
+      aiListenerRef.current?.stop();
+      aiListenerRef.current = null;
+      setAiState(INITIAL_AI_STATE);
+    } else if (!aiSpeechSupported) {
+      setAiState({
+        ...INITIAL_AI_STATE,
+        status: "unsupported",
+        message:
+          "Speech recognition is unavailable in this browser. Try Safari on iPhone or Chrome.",
+      });
+    }
+  }
+
+  // AI Listen & Nudge lifecycle: only activates microphone during silent recall turns.
+  useEffect(() => {
+    aiListenerRef.current?.stop();
+    aiListenerRef.current = null;
+
+    if (!aiListen) {
+      setAiState(INITIAL_AI_STATE);
+      return;
+    }
+    if (!aiSpeechSupported) {
+      setAiState({
+        ...INITIAL_AI_STATE,
+        status: "unsupported",
+        message:
+          "Speech recognition is unavailable in this browser. Try Safari on iPhone or Chrome.",
+      });
+      return;
+    }
+    if (!selected || !data || !reciter) {
+      setAiState({
+        ...INITIAL_AI_STATE,
+        status: "armed",
+        message: "AI Listen ready · activates during silent recall",
+      });
+      return;
+    }
+
+    const expectedWords = buildExpectedWords(selected.ayahs, data.timings[reciterId] || []);
+    if (!(snap.playing && snap.mode === "silence")) {
+      setAiState({
+        ...INITIAL_AI_STATE,
+        status: "armed",
+        totalWords: expectedWords.length,
+        message: "AI Listen ready · activates in Shadow & Recall silences",
+      });
+      return;
+    }
+
+    const listener = new AiRecitationListener({
+      expectedWords,
+      nudgeEnabled: aiNudge,
+      nudgeDelayMs: 3500,
+      autoAdvanceEnabled: aiAutoAdvance,
+      autoAdvanceThreshold: 0.85,
+      onState: setAiState,
+      onNudge: async (word) => {
+        try {
+          const url = await playableUrl(audioUrl(reciter, id));
+          engine.current?.extendSilence(1700);
+          await playWhisperSnippet(url, word.startMs, 1500, speed);
+        } catch {
+          /* ignore audio errors during nudge */
+        }
+      },
+      onAutoAdvance: () => {
+        markNext();
+      },
+    });
+    aiListenerRef.current = listener;
+    listener.start();
+
+    return () => {
+      listener.stop();
+      if (aiListenerRef.current === listener) aiListenerRef.current = null;
+    };
+  }, [
+    aiListen,
+    aiNudge,
+    aiAutoAdvance,
+    aiSpeechSupported,
+    snap.playing,
+    snap.mode,
+    snap.stage,
+    selected,
+    data,
+    id,
+    reciterId,
+    reciter,
+    speed,
+  ]);
   const stageName = (i: number) =>
     progress.stages[i] ||
     (catalog?.playlistSurahIds.includes(i) ? "Audio-familiar" : "Not started");
@@ -754,16 +942,34 @@ function App() {
               <section className="chunk-bar card" aria-label="Chunk size controls">
                 <div className="chunk-bar-top">
                   <span className="chunk-bar-label">Chunk length</span>
-                  <button
-                    type="button"
-                    className={`bridge-pill ${bridgeNext ? "active" : ""}`}
-                    onClick={() => updateBridgeNext(!bridgeNext)}
-                    aria-pressed={bridgeNext}
-                    title="Overlap consecutive chunks by 1 ayah (Rabt)"
-                  >
-                    <Link2 size={13} />
-                    Bridge +1 {bridgeNext ? "On" : "Off"}
-                  </button>
+                  <div className="chunk-bar-actions">
+                    <button
+                      type="button"
+                      data-testid="link-prev-btn"
+                      className={`link-prev-pill ${linkPrev ? "active" : ""}`}
+                      disabled={!canLinkPrev}
+                      onClick={() => void toggleLinkPrev()}
+                      aria-pressed={linkPrev}
+                      title={
+                        canLinkPrev
+                          ? `Play Ayah ${prevAyah!.number} flowing into this chunk`
+                          : "Available from Ayah 2 onwards"
+                      }
+                    >
+                      <CornerUpLeft size={13} />
+                      {linkPrev ? "Linked Prev" : "Link Prev"}
+                    </button>
+                    <button
+                      type="button"
+                      className={`bridge-pill ${bridgeNext ? "active" : ""}`}
+                      onClick={() => updateBridgeNext(!bridgeNext)}
+                      aria-pressed={bridgeNext}
+                      title="Overlap consecutive chunks by 1 ayah (Rabt)"
+                    >
+                      <Link2 size={13} />
+                      Bridge +1 {bridgeNext ? "On" : "Off"}
+                    </button>
+                  </div>
                 </div>
                 <div className="chunk-pills" role="group" aria-label="Select chunk size">
                   {CHUNK_SIZE_OPTIONS.map((opt) => (
@@ -787,11 +993,119 @@ function App() {
                   <span className="pill">
                     Chunk {selected ? current + 1 : 0} of {chunks.length}
                     {bridgeNext ? " · Rabt" : ""}
+                    {linkPrev ? " · Linked" : ""}
                   </span>
-                  <button onClick={() => setEnglish(!english)}>
-                    {english ? "Hide meaning" : "Meaning"}
-                  </button>
+                  <div className="verse-head-actions">
+                    <button
+                      type="button"
+                      data-testid="ai-listen-pill"
+                      className={`ai-pill ${aiListen ? "active" : ""}`}
+                      onClick={() => toggleAiListen()}
+                      aria-pressed={aiListen}
+                      title="Optional AI Listen & Nudge during silent recall"
+                    >
+                      {aiListen ? <Mic size={13} /> : <MicOff size={13} />}
+                      AI Listen
+                    </button>
+                    <button onClick={() => setEnglish(!english)}>
+                      {english ? "Hide meaning" : "Meaning"}
+                    </button>
+                  </div>
                 </div>
+                {aiListen && (
+                  <div
+                    className={`ai-status-bar ai-status-${aiState.status}`}
+                    role="status"
+                    data-testid="ai-status-bar"
+                  >
+                    {aiState.status === "listening" && (
+                      <>
+                        <span className="ai-wave" aria-hidden="true">
+                          <i />
+                          <i />
+                          <i />
+                        </span>
+                        <span>
+                          Listening · {aiState.matchedCount}/{aiState.totalWords} words
+                        </span>
+                      </>
+                    )}
+                    {aiState.status === "nudging" && (
+                      <>
+                        <span className="ai-nudge-dot" aria-hidden="true" />
+                        <span>
+                          Nudged:{" "}
+                          <b dir="rtl" lang="ar">
+                            {aiState.nudgedWord}
+                          </b>
+                        </span>
+                      </>
+                    )}
+                    {aiState.status === "matched" && (
+                      <>
+                        <CheckCircle2 size={14} />
+                        <span>Recited cleanly ✓</span>
+                      </>
+                    )}
+                    {aiState.status === "armed" && (
+                      <>
+                        <Mic size={13} />
+                        <span>{aiState.message || "AI Listen ready · activates in silent recall"}</span>
+                      </>
+                    )}
+                    {(aiState.status === "unsupported" ||
+                      aiState.status === "denied" ||
+                      aiState.status === "error") && (
+                      <>
+                        <MicOff size={13} />
+                        <span>{aiState.message}</span>
+                      </>
+                    )}
+                  </div>
+                )}
+                {linkPrev && prevAyah && (
+                  <div className="linked-prev-wrap" data-testid="linked-prev-banner">
+                    <span className="linked-prev-tag">
+                      <CornerUpLeft size={11} /> Linked previous ayah · Ayah {prevAyah.number}
+                    </span>
+                    <div className="arabic linked-prev-arabic" dir="rtl" lang="ar">
+                      {(() => {
+                        const active = highlight?.ayah === prevAyah.number;
+                        const words = splitWords(prevAyah.arabic);
+                        const activeWord = active && wordHighlight ? highlight!.word : -1;
+                        return (
+                          <span
+                            className={"ayah-block ayah-linked-prev" + (active ? " ayah-active" : "")}
+                            data-ayah={prevAyah.number}
+                            aria-current={active ? "true" : undefined}
+                          >
+                            {words.map((w, wi) => (
+                              <React.Fragment key={wi}>
+                                <span
+                                  className={
+                                    "ayah-word" +
+                                    (activeWord < 0
+                                      ? ""
+                                      : wi < activeWord
+                                        ? " word-done"
+                                        : wi === activeWord
+                                          ? " word-active"
+                                          : " word-next")
+                                  }
+                                >
+                                  {w}
+                                </span>{" "}
+                              </React.Fragment>
+                            ))}
+                            <span className="ayah-marker">
+                              {String(prevAyah.number).replace(/\d/g, (d) => "٠١٢٣٤٥٦٧٨٩"[Number(d)])}
+                            </span>{" "}
+                          </span>
+                        );
+                      })()}
+                    </div>
+                  </div>
+                )}
                 <div className="arabic" dir="rtl" lang="ar">
                   {selected
                     ? selected.ayahs.map((a) => {
@@ -805,24 +1119,28 @@ function App() {
                           data-ayah={a.number}
                           aria-current={active ? "true" : undefined}
                         >
-                          {words.map((w, wi) => (
-                            <React.Fragment key={wi}>
-                              <span
-                                className={
-                                  "ayah-word" +
-                                  (activeWord < 0
-                                    ? ""
-                                    : wi < activeWord
-                                      ? " word-done"
-                                      : wi === activeWord
-                                        ? " word-active"
-                                        : " word-next")
-                                }
-                              >
-                                {w}
-                              </span>{" "}
-                            </React.Fragment>
-                          ))}
+                          {words.map((w, wi) => {
+                            const verified = aiMatchedSet.has(`${a.number}:${wi}`);
+                            return (
+                              <React.Fragment key={wi}>
+                                <span
+                                  className={
+                                    "ayah-word" +
+                                    (verified ? " word-verified" : "") +
+                                    (activeWord < 0
+                                      ? ""
+                                      : wi < activeWord
+                                        ? " word-done"
+                                        : wi === activeWord
+                                          ? " word-active"
+                                          : " word-next")
+                                  }
+                                >
+                                  {w}
+                                </span>{" "}
+                              </React.Fragment>
+                            );
+                          })}
                           <span className="ayah-marker">
                             {String(a.number).replace(/\d/g, (d) => "٠١٢٣٤٥٦٧٨٩"[Number(d)])}
                           </span>{" "}
@@ -1142,6 +1460,67 @@ function App() {
                     <option value="1.25">1.25×</option>
                   </select>
                 </label>
+              </section>
+
+              <section className="settings card" data-testid="ai-settings-card">
+                <h2>AI Listen &amp; Nudge</h2>
+                <p>
+                  Optional hands-free recitation helper during silent recall turns. Uses your
+                  browser&apos;s built-in Arabic speech recognition — stays off until you enable it.
+                </p>
+                <label className="settings-toggle">
+                  <input
+                    type="checkbox"
+                    checked={aiListen}
+                    onChange={(e) => toggleAiListen(e.target.checked)}
+                  />
+                  <span>
+                    <b>Enable AI Listen &amp; Nudge (Beta)</b>
+                    <small>
+                      Verifies your Arabic words live during Shadow &amp; Recall silences and
+                      highlights each matched word in teal.
+                    </small>
+                  </span>
+                </label>
+                <label className={`settings-toggle ${!aiListen ? "settings-toggle-muted" : ""}`}>
+                  <input
+                    type="checkbox"
+                    checked={aiNudge}
+                    disabled={!aiListen}
+                    onChange={(e) => setAiNudge(e.target.checked)}
+                  />
+                  <span>
+                    <b>Stuck-word whisper nudge (3.5s)</b>
+                    <small>
+                      If you pause for 3.5 seconds mid-chunk, plays a ~1.5s prompt from the reciter
+                      right at the next word.
+                    </small>
+                  </span>
+                </label>
+                <label className={`settings-toggle ${!aiListen ? "settings-toggle-muted" : ""}`}>
+                  <input
+                    type="checkbox"
+                    checked={aiAutoAdvance}
+                    disabled={!aiListen}
+                    onChange={(e) => setAiAutoAdvance(e.target.checked)}
+                  />
+                  <span>
+                    <b>Auto-advance when matched</b>
+                    <small>
+                      Automatically locks in and moves to the next chunk once ≥85% of words are
+                      recited cleanly.
+                    </small>
+                  </span>
+                </label>
+                {!aiSpeechSupported && (
+                  <div className="ai-settings-note" role="note">
+                    <MicOff size={14} />
+                    <span>
+                      This browser doesn&apos;t expose Web Speech Recognition. Open HifzLoop in
+                      Safari on iPhone or Chrome to test AI Listen.
+                    </span>
+                  </div>
+                )}
               </section>
 
               <section className="settings card">

@@ -17,6 +17,8 @@ export interface Snapshot {
   remaining: number;
   duration: number;
   playing: boolean;
+  mode: 'audio' | 'silence';
+  linkPrevious: boolean;
 }
 
 const BOUNDARY_GUARD_MS = 120;
@@ -53,6 +55,8 @@ export class SessionEngine {
   /** True after the user taps a stage pill: lets an explicitly chosen stage run even if the preset gives it 0 reps. */
   explicitStage = false;
   started = false;
+  /** When set, playback starts from this previous-ayah timestamp and flows straight through chunk.endMs. */
+  linkPrevStartMs: number | null = null;
 
   constructor(o: {
     url: string;
@@ -94,6 +98,7 @@ export class SessionEngine {
   }
 
   snapshot(): Snapshot {
+    const linked = this.linkPrevStartMs !== null;
     return {
       stage: this.stage,
       repeat: this.repeat + 1,
@@ -101,10 +106,14 @@ export class SessionEngine {
       label:
         this.mode === 'silence'
           ? 'YOUR TURN — RECITE'
-          : ['LISTEN', 'RECITE ALONG', 'LISTEN', 'YOUR TURN — RECITE', 'LINK'][this.stage],
+          : linked
+            ? 'LINKING PREVIOUS AYAH'
+            : ['LISTEN', 'RECITE ALONG', 'LISTEN', 'YOUR TURN — RECITE', 'LINK'][this.stage],
       remaining: Math.max(0, this.remaining),
       duration: this.duration,
       playing: this.playing,
+      mode: this.mode,
+      linkPrevious: linked,
     };
   }
 
@@ -142,7 +151,7 @@ export class SessionEngine {
     }
   }
 
-  async start() {
+  private async ensureContext() {
     if (!this.context) {
       this.context = new AudioContext();
       const gain = this.context.createGain();
@@ -153,6 +162,10 @@ export class SessionEngine {
       this.oscillator.start();
     }
     await this.context.resume();
+  }
+
+  async start() {
+    await this.ensureContext();
     this.playing = true;
     this.started = true;
     if (this.remaining > 0 && this.mode === 'silence') {
@@ -188,6 +201,67 @@ export class SessionEngine {
   }
 
   /**
+   * Extend the active silence countdown (e.g. while AI Listen plays a brief whisper nudge).
+   */
+  extendSilence(extraMs: number) {
+    if (this.mode !== 'silence' || extraMs <= 0) return;
+    this.deadline += extraMs;
+    this.duration += extraMs / 1000;
+    this.remaining = Math.max(0, (this.deadline - Date.now()) / 1000);
+    this.emit();
+  }
+
+  /**
+   * Toggle one-tap Link Previous mode:
+   * - When given a previous-ayah start timestamp, immediately plays from prevStartMs
+   *   straight through chunk.endMs in any stage.
+   * - When given null, exits Link Previous mode and returns cleanly to the normal chunk loop.
+   */
+  async setLinkPrevious(prevStartMs: number | null) {
+    this.linkPrevStartMs = prevStartMs;
+    const wasPlaying = this.playing && this.started;
+    this.audio.pause();
+    this.stopTimers();
+    this.unit = 0;
+    this.remaining = 0;
+
+    if (prevStartMs !== null) {
+      await this.ensureContext();
+      this.playing = true;
+      this.started = true;
+      const start = prevStartMs;
+      const end = this.chunk.endMs;
+      this.mode = 'audio';
+      this.duration = Math.max(0.25, (end - start) / 1000 / this.speed);
+      this.remaining = this.duration;
+      this.endSeconds = end / 1000;
+      try {
+        this.audio.currentTime = start / 1000;
+      } catch {
+        /* metadata not ready yet */
+      }
+      this.audio
+        .play()
+        .then(() => {
+          if (this.playing) this.tick();
+        })
+        .catch(() => {
+          this.playing = false;
+          this.emit();
+        });
+      this.emit();
+      return;
+    }
+
+    // Turning Link Previous OFF: resume normal chunk loop if playing, else arm current stage.
+    if (wasPlaying) {
+      this.run();
+    } else {
+      this.emit();
+    }
+  }
+
+  /**
    * Jump to a stage (0 = Listen … 4 = Link), restarting it at Rep 1.
    * Keeps playing if the session is playing; otherwise stays paused at the start of that stage.
    */
@@ -212,14 +286,14 @@ export class SessionEngine {
     const ts = this.timings.filter(
       (t) => t.ayah >= this.chunk.startAyah && t.ayah <= this.chunk.endAyah,
     );
-    if (target === 3) {
+    if (target === 3 && this.linkPrevStartMs === null) {
       this.mode = 'silence';
       this.duration = (this.chunk.durationMs / 1000) * this.multiplier;
       this.remaining = this.duration;
     } else {
-      let start = this.chunk.startMs;
+      let start = this.linkPrevStartMs !== null ? this.linkPrevStartMs : this.chunk.startMs;
       let end = this.chunk.endMs;
-      if (target === 2 && ts[0]) {
+      if (target === 2 && this.linkPrevStartMs === null && ts[0]) {
         const nextStart = ts[1]?.start_ms;
         start = ts[0].start_ms;
         end =
@@ -227,7 +301,7 @@ export class SessionEngine {
             ? Math.min(ts[0].end_ms, Math.max(start + 250, nextStart - BOUNDARY_GUARD_MS))
             : Math.min(ts[0].end_ms, this.chunk.endMs);
       }
-      if (target === 4 && this.previous) start = this.previous.startMs;
+      if (target === 4 && this.linkPrevStartMs === null && this.previous) start = this.previous.startMs;
       this.mode = 'audio';
       this.duration = Math.max(0.25, (end - start) / 1000 / this.speed);
       this.remaining = this.duration;
@@ -275,6 +349,28 @@ export class SessionEngine {
     const ts = this.timings.filter(
       (t) => t.ayah >= this.chunk.startAyah && t.ayah <= this.chunk.endAyah,
     );
+    // When Link Previous is active, play a seamless linked pass from previous ayah -> chunk end.
+    if (this.linkPrevStartMs !== null) {
+      const start = this.linkPrevStartMs;
+      const end = this.chunk.endMs;
+      this.mode = 'audio';
+      this.duration = Math.max(0.25, (end - start) / 1000 / this.speed);
+      this.remaining = this.duration;
+      this.audio.currentTime = start / 1000;
+      this.endSeconds = end / 1000;
+      this.audio
+        .play()
+        .then(() => {
+          if (this.playing) this.tick();
+        })
+        .catch(() => {
+          this.playing = false;
+          this.emit();
+        });
+      this.emit();
+      return;
+    }
+
     if (this.stage === 3) {
       this.silence((this.chunk.durationMs / 1000) * this.multiplier);
       return;
@@ -337,7 +433,7 @@ export class SessionEngine {
       this.stopTimers();
       this.audio.pause();
       this.remaining = 0;
-      if (this.stage === 2) {
+      if (this.stage === 2 && this.linkPrevStartMs === null) {
         this.silence(this.duration * this.speed * this.multiplier);
       } else {
         this.advance();
@@ -370,7 +466,7 @@ export class SessionEngine {
   }
 
   advance() {
-    if (this.stage === 2) {
+    if (this.stage === 2 && this.linkPrevStartMs === null) {
       const ts = this.timings.filter(
         (t) => t.ayah >= this.chunk.startAyah && t.ayah <= this.chunk.endAyah,
       );
