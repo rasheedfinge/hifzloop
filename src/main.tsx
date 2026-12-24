@@ -1040,6 +1040,13 @@ function App() {
                     <ShieldCheck size={15} /> Privacy &amp; Audio Attribution
                   </button>
                 </div>
+                <div className="legal-links">
+                  <a href="./privacy.html" target="_blank" rel="noopener">Privacy Policy</a>
+                  <span>·</span>
+                  <a href="./support.html" target="_blank" rel="noopener">Support &amp; FAQ</a>
+                  <span>·</span>
+                  <a href="./terms.html" target="_blank" rel="noopener">Terms</a>
+                </div>
               </section>
 
               <h2 className="section-title">Offline library</h2>

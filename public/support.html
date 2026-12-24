@@ -1,0 +1,358 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#1E86A0">
+  <meta name="description" content="How to use HifzLoop's 5-stage hands-free Quran memorization loop, Car Mode, offline downloads, Chunk Size, Bridge +1, and JSON backups.">
+  <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png">
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Naskh+Arabic:wght@500;600;700&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <title>Support & FAQ — HifzLoop</title>
+  <style>
+:root {
+  --teal: #1E86A0;
+  --teal-deep: #0F5C6E;
+  --sand: #FBF7F0;
+  --sand-soft: #F3EFE4;
+  --coral: #E86F51;
+  --coral-soft: #FDECE7;
+  --ink: #12333B;
+  --muted: #5A7378;
+  --line: #E6DFD3;
+}
+* { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  padding: 0;
+  background: var(--sand);
+  color: var(--ink);
+  font-family: 'Outfit', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  line-height: 1.65;
+  -webkit-font-smoothing: antialiased;
+}
+.hero {
+  position: relative;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 82% 18%, rgba(247, 178, 129, 0.34), transparent 44%),
+    linear-gradient(155deg, #1E86A0 0%, #146F84 52%, #0F5C6E 100%);
+  color: #fff;
+  padding: 28px 20px 64px;
+}
+.hero-inner {
+  max-width: 780px;
+  margin: 0 auto;
+  position: relative;
+  z-index: 2;
+}
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 28px;
+}
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  text-decoration: none;
+  color: #fff;
+  font-weight: 700;
+  font-size: 18px;
+  letter-spacing: -0.01em;
+}
+.brand img {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  box-shadow: 0 4px 12px rgba(9, 44, 54, 0.25);
+}
+.nav-links {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.nav-links a {
+  color: rgba(255,255,255,0.92);
+  text-decoration: none;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 7px 13px;
+  border-radius: 999px;
+  border: 1px solid rgba(255,255,255,0.28);
+  background: rgba(255,255,255,0.12);
+  transition: background 0.15s ease;
+}
+.nav-links a:hover, .nav-links a.active {
+  background: #fff;
+  color: var(--teal-deep);
+  border-color: #fff;
+}
+.nav-links a.cta {
+  background: var(--coral);
+  border-color: var(--coral);
+  color: #fff;
+}
+.nav-links a.cta:hover {
+  background: #d96042;
+  color: #fff;
+}
+.eyebrow {
+  display: inline-block;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  background: rgba(255,255,255,0.18);
+  border: 1px solid rgba(255,255,255,0.28);
+  padding: 5px 12px;
+  border-radius: 999px;
+  margin-bottom: 12px;
+}
+.hero h1 {
+  margin: 0 0 8px;
+  font-size: clamp(30px, 5vw, 42px);
+  line-height: 1.12;
+  letter-spacing: -0.02em;
+}
+.hero p {
+  margin: 0;
+  max-width: 600px;
+  color: rgba(255,255,255,0.88);
+  font-size: 16px;
+}
+.wave {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  width: 100%;
+  height: 40px;
+  z-index: 1;
+}
+main {
+  max-width: 780px;
+  margin: -24px auto 48px;
+  padding: 0 18px;
+  position: relative;
+  z-index: 3;
+}
+.card {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  padding: 24px 26px;
+  margin-bottom: 16px;
+  box-shadow: 0 8px 26px rgba(15, 92, 110, 0.06);
+}
+.card h2 {
+  margin: 0 0 10px;
+  font-size: 20px;
+  color: var(--teal-deep);
+  letter-spacing: -0.01em;
+}
+.card h3 {
+  margin: 18px 0 6px;
+  font-size: 16px;
+  color: var(--ink);
+}
+.card p {
+  margin: 0 0 12px;
+  color: #29464D;
+  font-size: 15px;
+}
+.card p:last-child { margin-bottom: 0; }
+.card ul {
+  margin: 8px 0 12px;
+  padding-left: 20px;
+  color: #29464D;
+  font-size: 15px;
+}
+.card li { margin-bottom: 7px; }
+.badge-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: #E0F1F2;
+  color: var(--teal-deep);
+  font-size: 13px;
+  font-weight: 600;
+  padding: 6px 12px;
+  border-radius: 999px;
+}
+.badge.coral {
+  background: var(--coral-soft);
+  color: #B4492E;
+}
+.faq-item {
+  border-top: 1px solid var(--line);
+  padding: 16px 0;
+}
+.faq-item:first-of-type {
+  border-top: none;
+  padding-top: 4px;
+}
+.faq-item h3 {
+  margin: 0 0 6px;
+  font-size: 16px;
+  color: var(--teal-deep);
+}
+.arabic {
+  font-family: 'Noto Naskh Arabic', serif;
+  font-size: 20px;
+  color: var(--teal-deep);
+}
+a.inline {
+  color: var(--teal);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+a.inline:hover { color: var(--coral); }
+.btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+}
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 11px 18px;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+  background: var(--teal);
+  color: #fff;
+}
+.btn.coral { background: var(--coral); }
+.btn.outline {
+  background: var(--sand);
+  color: var(--teal-deep);
+  border: 1px solid var(--line);
+}
+footer {
+  max-width: 780px;
+  margin: 0 auto 40px;
+  padding: 0 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  color: var(--muted);
+  font-size: 13px;
+}
+footer a {
+  color: var(--teal-deep);
+  text-decoration: none;
+  font-weight: 600;
+}
+footer a:hover { text-decoration: underline; }
+.footer-links { display: flex; gap: 16px; flex-wrap: wrap; }
+</style>
+</head>
+<body>
+  <header class="hero">
+    <div class="hero-inner">
+      <div class="topbar">
+        <a class="brand" href="./">
+          <img src="./icon-192.png" alt="HifzLoop logo">
+          <span>HifzLoop</span>
+        </a>
+        <nav class="nav-links" aria-label="Legal and support navigation">
+          <a href="./support.html" class="active">Support &amp; FAQ</a>
+          <a href="./privacy.html" class="">Privacy</a>
+          <a href="./terms.html" class="">Terms</a>
+          <a href="./" class="cta">Open App</a>
+        </nav>
+      </div>
+      <span class="eyebrow">Support & Help Centre</span>
+      <h1>How HifzLoop works</h1>
+      <p>Quick answers for hands-free Quran memorization on the road, offline downloads, and backing up your progress.</p>
+    </div>
+    <svg class="wave" viewBox="0 0 1440 80" preserveAspectRatio="none" aria-hidden="true">
+      <path d="M0,36 C280,82 540,-6 840,36 C1120,74 1300,24 1440,38 L1440,80 L0,80 Z" fill="#FBF7F0"/>
+    </svg>
+  </header>
+
+  <main>
+    
+    <section class="card">
+      <h2>The 5-Stage Cue-Fading Loop</h2>
+      <p>Passive listening builds familiarity, but real hifz happens when your brain retrieves the verse during a silence gap. HifzLoop fades the reciter out gradually across five stages:</p>
+      <ul>
+        <li><strong>1. Listen:</strong> hear the ayah chunk clearly to lock in pronunciation and melody.</li>
+        <li><strong>2. Along:</strong> recite quietly alongside the reciter to build flow.</li>
+        <li><strong>3. Shadow:</strong> hear the chunk, then echo it out loud in the guided silence gap.</li>
+        <li><strong>4. Recall:</strong> get a brief opening prompt, then recite the full chunk solo before checking.</li>
+        <li><strong>5. Link (Rabt):</strong> chain the chunk seamlessly into the next section so you never blank between verses in salah.</li>
+      </ul>
+      <p>When a chunk feels solid, tap <strong>Lock In &amp; Advance</strong> — HifzLoop schedules it for spaced repetition after 1, 3, 7, 14, and 30 days.</p>
+    </section>
+
+    <section class="card">
+      <h2>Frequently Asked Questions</h2>
+
+      <div class="faq-item">
+        <h3>How do I download surahs for offline driving?</h3>
+        <p>Open the <strong>Settings</strong> tab and scroll to <strong>Offline library</strong>. Tap the download button next to any surah to save its MP3 recitation directly to your device. Once downloaded, it plays smoothly with zero mobile data or buffering.</p>
+      </div>
+
+      <div class="faq-item">
+        <h3>How do Car Mode and Bluetooth / steering-wheel controls work?</h3>
+        <p>Tap the <strong>Car Mode</strong> pill in the top-right corner of the Player for oversized, distraction-free buttons (Play/Pause, Repeat Chunk, Next Stage, and Lock In &amp; Advance). HifzLoop integrates with iOS and Android media controls so your steering-wheel track buttons and Bluetooth headset controls work hands-free.</p>
+      </div>
+
+      <div class="faq-item">
+        <h3>Can I memorize longer chunks? What is Bridge +1?</h3>
+        <p>Yes! On the Player or in <strong>Settings → Playback &amp; Chunks</strong>, choose between <strong>Short (2–3 ayat)</strong>, <strong>Medium (4–5 ayat)</strong>, <strong>Long (6–8 ayat)</strong>, and <strong>Extended (10 ayat)</strong>. Turn on <strong>Bridge +1</strong> (Rabt overlap) to include the opening ayah of the next chunk at the end of the current one, helping your recitation flow naturally from chunk to chunk.</p>
+      </div>
+
+      <div class="faq-item">
+        <h3>How do I back up or move my progress to a new phone?</h3>
+        <p>Open <strong>Settings → Progress Backup</strong> and tap <strong>Export Backup</strong> to download a small JSON file containing your memorized chunks, stages, and review schedule. On your new device, tap <strong>Import Backup</strong> and select that file.</p>
+      </div>
+
+      <div class="faq-item">
+        <h3>How do I add HifzLoop to my iPhone Home Screen?</h3>
+        <p>Open <a class="inline" href="./">HifzLoop</a> in Safari, tap the <strong>Share</strong> icon, and choose <strong>Add to Home Screen</strong>. It launches full-screen like a native app and keeps your offline audio ready.</p>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Report a Bug or Request a Feature</h2>
+      <p>Spotted an ayah timing glitch, audio hiccup, or have an idea that would make your commute hifz even smoother? Open an issue on GitHub and we will follow up directly.</p>
+      <div class="btn-row">
+        <a class="btn coral" href="https://github.com/rasheedfinge/hifzloop/issues" target="_blank" rel="noopener">Report an Issue on GitHub</a>
+        <a class="btn outline" href="./">Back to HifzLoop Player</a>
+      </div>
+    </section>
+  
+  </main>
+
+  <footer>
+    <span>© 2026 HifzLoop · Hands-Free Quran Memorization</span>
+    <div class="footer-links">
+      <a href="./">Open HifzLoop</a>
+      <a href="./support.html">Support</a>
+      <a href="./privacy.html">Privacy</a>
+      <a href="./terms.html">Terms</a>
+    </div>
+  </footer>
+</body>
+</html>
